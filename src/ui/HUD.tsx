@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { BRAND } from '../config/brand';
+import { requestCanvasPointerLock } from '../game/Controls';
 import { useCartStore } from '../store/cartStore';
 import { useGameStore } from '../store/gameStore';
 import { QUICK_TOUR_STOPS, livePlayer, usePlayerStore } from '../store/playerStore';
@@ -8,11 +10,99 @@ import { formatCurrency } from '../utils/formatCurrency';
 import { ArrowRightIcon, CartIcon, CompassIcon, PauseIcon, VolumeIcon } from './Icons';
 import { Minimap } from './Minimap';
 
+// ============================================================================
+// TEMPORARY DEV-ONLY DEBUG OVERLAY (toggle with F3 — safe to delete later)
+// ============================================================================
+function DevDebugOverlay() {
+  const open = useGameStore((s) => s.devDebugOpen);
+  const pointerLocked = useGameStore((s) => s.pointerLocked);
+  const [snap, setSnap] = useState(() => ({
+    hitName: 'none',
+    hitDistance: null as number | null,
+    hitStatus: 'idle',
+    usedAimAssist: false,
+    bodyYawDeg: 0,
+    lookYawDeg: 0,
+    yawDiffDeg: 0,
+    isColliding: false,
+    stuckTimer: 0,
+  }));
+
+  useEffect(() => {
+    if (!open) return;
+    const radToDeg = (r: number) => Math.round(((r * 180) / Math.PI) * 10) / 10;
+    const timer = window.setInterval(() => {
+      let diff = livePlayer.lookYaw - livePlayer.bodyYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      setSnap({
+        hitName: livePlayer.debugRay.hitName,
+        hitDistance: livePlayer.debugRay.hitDistance,
+        hitStatus: livePlayer.debugRay.hitStatus,
+        usedAimAssist: livePlayer.debugRay.usedAimAssist,
+        bodyYawDeg: radToDeg(livePlayer.bodyYaw),
+        lookYawDeg: radToDeg(livePlayer.lookYaw),
+        yawDiffDeg: radToDeg(diff),
+        isColliding: livePlayer.isColliding,
+        stuckTimer: Math.round(livePlayer.stuckTimer * 1000),
+      });
+    }, 80);
+    return () => window.clearInterval(timer);
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed left-4 top-32 z-40 pointer-events-none rounded-md border border-amber-400/40 px-3 py-2.5 font-mono-num text-[11px] leading-relaxed text-[#E5EDF2] min-w-[260px]"
+      style={{ backgroundColor: 'rgba(11, 16, 20, 0.92)' }}
+      data-testid="dev-debug-overlay"
+    >
+      <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300 border-b border-white/12 pb-1 mb-1.5">
+        TEMP DEV DEBUG [F3 to hide]
+      </div>
+      <div>
+        Ray Hit: <span className="text-white font-semibold">{snap.hitName}</span>
+        {snap.usedAimAssist ? <span className="text-teal-300"> [cone]</span> : null}
+      </div>
+      <div>
+        Distance:{' '}
+        <span className="text-white">
+          {snap.hitDistance !== null ? `${snap.hitDistance.toFixed(2)}m` : '—'}
+        </span>{' '}
+        <span className="text-[#9AA8B1]">({snap.hitStatus})</span>
+      </div>
+      <div>
+        Pointer Lock:{' '}
+        <span className={pointerLocked ? 'text-emerald-300 font-semibold' : 'text-amber-300'}>
+          {pointerLocked ? 'LOCKED' : 'UNLOCKED'}
+        </span>
+      </div>
+      <div>
+        lookYaw: <span className="text-white">{snap.lookYawDeg}°</span> · bodyYaw:{' '}
+        <span className="text-white">{snap.bodyYawDeg}°</span> (Δ {snap.yawDiffDeg}°)
+      </div>
+      <div>
+        Colliding:{' '}
+        <span className={snap.isColliding ? 'text-rose-400 font-semibold' : 'text-emerald-300'}>
+          {snap.isColliding ? 'YES' : 'NO'}
+        </span>
+        {snap.stuckTimer > 0 ? <span className="text-amber-300"> · stuck {snap.stuckTimer}ms</span> : null}
+      </div>
+    </div>
+  );
+}
+// ============================================================================
+// END TEMPORARY DEV-ONLY DEBUG OVERLAY
+// ============================================================================
+
 /**
  * Unobtrusive first-person supermarket HUD keeping >85% of the viewport clear:
- * - Top-left: brand wordmark + live store zone indicator
- * - Top-right: animated Cart badge (count + subtotal), Mute / Graphics / Pause buttons, and Minimap
- * - Center: crisp reticle + 2.5m product hover tooltip ("Name · ₹Price · Press E")
+ * - Top-left: brand wordmark + live store zone indicator + Quick Tour
+ * - Top-right: animated Cart badge (count + subtotal), Mute / Pause buttons, and Minimap
+ * - Center: two-tone high-contrast HTML crosshair (3px white dot + 1px dark outline)
+ *   with idle, pickable (brand teal ring + tooltip), out-of-range ("Move closer"), and out-of-stock (red) states
+ * - Centered "Click to play" prompt whenever desktop pointer lock is inactive
  * - Bottom: transient pickup toast & checkout zone guidance
  * - Pause overlay modal when paused
  */
@@ -56,6 +146,11 @@ export function HUD() {
   const bill = calculateBill(items);
   const nextTourStop = QUICK_TOUR_STOPS[tourIndex % QUICK_TOUR_STOPS.length];
 
+  const hoverStatus = hoveredProduct?.status ?? 'idle';
+  const isPickable = hoverStatus === 'pickable';
+  const isOutOfRange = hoverStatus === 'out-of-range';
+  const isOutOfStock = hoverStatus === 'out-of-stock';
+
   const handleQuickTour = () => {
     const stop = advanceQuickTour();
     if (stop.id === 'aisle') {
@@ -84,6 +179,7 @@ export function HUD() {
         data-cart-count={bill.itemCount}
         data-player-zone={zoneLabel}
         data-hovered-product={hoveredProduct?.product.id ?? ''}
+        data-crosshair-state={hoverStatus}
       >
         {/* Top Row: Left Zone Anchor & Right Cart + Utility Cluster */}
         <div className="flex items-start justify-between gap-4">
@@ -197,29 +293,65 @@ export function HUD() {
           </div>
         </div>
 
-        {/* Center Reticle + 2.5m Product Tooltip */}
+        {/* Always-Centered High-Contrast HTML Crosshair & Product Tooltip */}
         {screen === 'playing' && (
-          <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center">
+          <div
+            className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 pointer-events-none flex flex-col items-center"
+            data-testid="crosshair-overlay"
+          >
+            {/* Outer expanding ring + Two-tone center dot (3px white dot + 1px dark outline) */}
             <div
-              className="rounded-full transition-transform duration-150"
+              className="relative flex items-center justify-center transition-all duration-150"
               style={{
-                width: hoveredProduct ? 12 : 6,
-                height: hoveredProduct ? 12 : 6,
-                border: hoveredProduct ? `2px solid ${BRAND.accentColor}` : '1.5px solid rgba(255,255,255,0.85)',
-                backgroundColor: hoveredProduct ? 'rgba(217, 119, 6, 0.25)' : 'rgba(16, 22, 26, 0.5)',
+                width: isPickable ? 22 : isOutOfStock ? 20 : isOutOfRange ? 14 : 11,
+                height: isPickable ? 22 : isOutOfStock ? 20 : isOutOfRange ? 14 : 11,
+                borderRadius: '9999px',
+                border: isPickable
+                  ? `2px solid ${BRAND.primaryColor}`
+                  : isOutOfStock
+                    ? '2px solid #EF4444'
+                    : isOutOfRange
+                      ? '1.5px solid rgba(255, 255, 255, 0.45)'
+                      : '1px solid rgba(11, 15, 19, 0.35)',
+                backgroundColor: isPickable
+                  ? 'rgba(15, 118, 110, 0.22)'
+                  : isOutOfStock
+                    ? 'rgba(239, 68, 68, 0.22)'
+                    : 'transparent',
+                opacity: isOutOfRange ? 0.55 : 1,
+                boxShadow: isPickable
+                  ? '0 0 0 1px rgba(10, 14, 18, 0.7)'
+                  : isOutOfStock
+                    ? '0 0 0 1px rgba(10, 14, 18, 0.8)'
+                    : 'none',
               }}
-            />
+            >
+              {/* Core 3px white dot with 1px dark outline for readability on any background */}
+              <span
+                className="block rounded-full"
+                style={{
+                  width: 3,
+                  height: 3,
+                  backgroundColor: isOutOfStock ? '#FCA5A5' : '#FFFFFF',
+                  boxShadow: '0 0 0 1px rgba(10, 14, 18, 0.95)',
+                }}
+              />
+            </div>
 
+            {/* Product Tooltip: Pickable / Out-of-Range ("Move closer") / Out-of-Stock */}
             <AnimatePresence>
-              {hoveredProduct && (
+              {hoveredProduct && isPickable && (
                 <motion.div
-                  key={hoveredProduct.slotId}
+                  key={`pick-${hoveredProduct.slotId}`}
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 4 }}
                   transition={{ duration: 0.12 }}
-                  className="mt-4 px-4 py-2.5 rounded-md border border-white/18 text-left min-w-[210px] max-w-[270px]"
-                  style={{ backgroundColor: 'rgba(16, 22, 26, 0.94)' }}
+                  className="mt-4 px-4 py-2.5 rounded-md border text-left min-w-[216px] max-w-[275px]"
+                  style={{
+                    backgroundColor: 'rgba(16, 22, 26, 0.94)',
+                    borderColor: 'rgba(94, 234, 212, 0.38)',
+                  }}
                   data-testid="product-tooltip"
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -231,7 +363,7 @@ export function HUD() {
                         {hoveredProduct.product.brand} · {hoveredProduct.product.weight}
                       </div>
                     </div>
-                    <div className="font-mono-num text-sm font-bold text-[#FBBF24] shrink-0">
+                    <div className="font-mono-num text-sm font-bold text-[#5EEAD4] shrink-0">
                       {formatCurrency(hoveredProduct.product.price, true)}
                     </div>
                   </div>
@@ -255,11 +387,71 @@ export function HUD() {
                   </div>
                 </motion.div>
               )}
+
+              {hoveredProduct && isOutOfRange && (
+                <motion.div
+                  key={`range-${hoveredProduct.slotId}`}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.1 }}
+                  className="mt-3.5 px-3 py-1.5 rounded-md border border-white/15 text-center"
+                  style={{ backgroundColor: 'rgba(16, 22, 26, 0.84)' }}
+                  data-testid="out-of-range-tooltip"
+                >
+                  <div className="text-xs font-semibold text-[#D5DEE4]">Move closer</div>
+                  <div className="text-[11px] text-[#97A6AF]">
+                    {hoveredProduct.product.name} · {hoveredProduct.distance.toFixed(1)}m
+                  </div>
+                </motion.div>
+              )}
+
+              {hoveredProduct && isOutOfStock && (
+                <motion.div
+                  key={`oos-${hoveredProduct.slotId}`}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.1 }}
+                  className="mt-3.5 px-3 py-1.5 rounded-md border border-red-500/45 text-center"
+                  style={{ backgroundColor: 'rgba(38, 14, 16, 0.92)' }}
+                  data-testid="out-of-stock-tooltip"
+                >
+                  <div className="text-xs font-semibold text-red-300">Out of stock</div>
+                  <div className="text-[11px] text-red-200/80">
+                    {hoveredProduct.product.name} · Max 10 in cart
+                  </div>
+                </motion.div>
+              )}
             </AnimatePresence>
           </div>
         )}
 
-        {/* Bottom Area: Checkout Zone Notice, Toast, and Subtle Look Hint */}
+        {/* Centered "Click to play" Pointer-Lock Prompt (desktop unlocked state, normal cursor) */}
+        {screen === 'playing' && !isTouchDevice && !pointerLocked && !hoveredProduct && (
+          <div className="fixed left-1/2 top-[60%] -translate-x-1/2 -translate-y-1/2 z-25 pointer-events-auto">
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                requestCanvasPointerLock();
+              }}
+              className="px-5 py-2.5 rounded-md border border-white/22 text-sm font-display font-semibold text-[#F7F4ED] hover:border-white/45 transition-colors cursor-pointer flex items-center gap-2.5"
+              style={{ backgroundColor: 'rgba(16, 22, 26, 0.9)' }}
+              data-testid="click-to-play-overlay"
+            >
+              <span
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: BRAND.primaryColor }}
+              />
+              <span>Click to play</span>
+              <span className="text-xs font-normal text-[#9FAEB7]">(Lock mouse)</span>
+            </button>
+          </div>
+        )}
+
+        {/* Bottom Area: Checkout Zone Notice, Toast, and Subtle Controls Key */}
         <div className="flex flex-col items-center gap-2 pb-1">
           <AnimatePresence>
             {toast && (
@@ -321,11 +513,14 @@ export function HUD() {
               className="hidden sm:block fixed left-5 bottom-4 px-3.5 py-1.5 rounded text-xs text-[#CFD8DD] border border-white/10"
               style={{ backgroundColor: 'rgba(18, 25, 29, 0.82)' }}
             >
-              Click store to look · WASD Move · E Pick · Tab Cart · P Pause
+              WASD Move · Mouse Look · E Pick · Tab Cart · P Pause · F3 Debug
             </div>
           )}
         </div>
       </div>
+
+      {/* TEMPORARY Dev-Only F3 Debug Overlay */}
+      <DevDebugOverlay />
 
       {/* Focused Pause Modal */}
       <AnimatePresence>

@@ -82,11 +82,14 @@ export interface FlyToCartEvent {
   readonly durationMs: number;
 }
 
+export type HoverTargetStatus = 'pickable' | 'out-of-range' | 'out-of-stock';
+
 export interface HoveredProductInfo {
   readonly slotId: string;
   readonly product: Product;
   readonly worldPosition: readonly [number, number, number];
   readonly distance: number;
+  readonly status: HoverTargetStatus;
 }
 
 export type GameScreen =

@@ -39,19 +39,33 @@ export const QUICK_TOUR_STOPS: readonly TourStop[] = [
  * High-frequency mutable player input & transform refs kept outside React
  * state so 60fps movement never triggers React re-renders.
  */
+export interface DebugRayTelemetry {
+  hitName: string;
+  hitDistance: number | null;
+  hitStatus: 'idle' | 'pickable' | 'out-of-range' | 'out-of-stock';
+  usedAimAssist: boolean;
+}
+
 export interface LivePlayerRef {
   x: number;
   y: number;
   z: number;
+  /** Camera look yaw (ALWAYS free, never blocked by cart collision). */
   yaw: number;
+  lookYaw: number;
+  /** Rigid body / cart heading yaw (smoothly follows lookYaw while moving, guarded by tryRotate). */
+  bodyYaw: number;
   pitch: number;
   vx: number;
   vz: number;
   speed: number;
   distanceWalked: number;
+  isColliding: boolean;
+  stuckTimer: number;
   cartWorldX: number;
   cartWorldY: number;
   cartWorldZ: number;
+  cartJolt: number;
   // Mobile / virtual controls (read inside useFrame)
   joyX: number;
   joyY: number;
@@ -59,6 +73,8 @@ export interface LivePlayerRef {
   touchLookDeltaY: number;
   mobileSprinting: boolean;
   pickRequested: boolean;
+  // TEMPORARY dev-only F3 overlay telemetry (written inside useFrame, never triggers React re-renders)
+  debugRay: DebugRayTelemetry;
 }
 
 export const livePlayer: LivePlayerRef = {
@@ -66,20 +82,31 @@ export const livePlayer: LivePlayerRef = {
   y: PLAYER_SPAWN.y,
   z: PLAYER_SPAWN.z,
   yaw: PLAYER_SPAWN.yaw,
+  lookYaw: PLAYER_SPAWN.yaw,
+  bodyYaw: PLAYER_SPAWN.yaw,
   pitch: PLAYER_SPAWN.pitch,
   vx: 0,
   vz: 0,
   speed: 0,
   distanceWalked: 0,
+  isColliding: false,
+  stuckTimer: 0,
   cartWorldX: PLAYER_SPAWN.x,
   cartWorldY: 0.86,
-  cartWorldZ: PLAYER_SPAWN.z - 1.38,
+  cartWorldZ: PLAYER_SPAWN.z - 1.4,
+  cartJolt: 0,
   joyX: 0,
   joyY: 0,
   touchLookDeltaX: 0,
   touchLookDeltaY: 0,
   mobileSprinting: false,
   pickRequested: false,
+  debugRay: {
+    hitName: 'none',
+    hitDistance: null,
+    hitStatus: 'idle',
+    usedAimAssist: false,
+  },
 };
 
 interface PlayerStoreState {
@@ -121,10 +148,14 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => ({
     livePlayer.y = PLAYER_SPAWN.y;
     livePlayer.z = z;
     livePlayer.yaw = yaw;
+    livePlayer.lookYaw = yaw;
+    livePlayer.bodyYaw = yaw;
     livePlayer.pitch = pitch;
     livePlayer.vx = 0;
     livePlayer.vz = 0;
     livePlayer.speed = 0;
+    livePlayer.isColliding = false;
+    livePlayer.stuckTimer = 0;
 
     set((state) => ({
       x,
@@ -150,11 +181,16 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => ({
     livePlayer.y = PLAYER_SPAWN.y;
     livePlayer.z = PLAYER_SPAWN.z;
     livePlayer.yaw = PLAYER_SPAWN.yaw;
+    livePlayer.lookYaw = PLAYER_SPAWN.yaw;
+    livePlayer.bodyYaw = PLAYER_SPAWN.yaw;
     livePlayer.pitch = PLAYER_SPAWN.pitch;
     livePlayer.vx = 0;
     livePlayer.vz = 0;
     livePlayer.speed = 0;
     livePlayer.distanceWalked = 0;
+    livePlayer.isColliding = false;
+    livePlayer.stuckTimer = 0;
+    livePlayer.cartJolt = 0;
     livePlayer.joyX = 0;
     livePlayer.joyY = 0;
     livePlayer.touchLookDeltaX = 0;

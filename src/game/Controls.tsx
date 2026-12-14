@@ -14,34 +14,62 @@ export const heldKeys = {
   sprint: false,
 };
 
+/**
+ * Pending desktop look deltas consumed inside Player's useFrame.
+ * Look yaw (`lookYaw`) is ALWAYS free and never blocked by cart collision.
+ */
+export const pendingLook = {
+  yawDelta: 0,
+  pitchDelta: 0,
+};
+
+let activeCanvasElement: HTMLCanvasElement | null = null;
+
+/**
+ * Requests pointer lock on the active WebGL canvas cleanly (callable from the
+ * centered "Click to play" overlay as well as direct canvas clicks).
+ */
+export function requestCanvasPointerLock(): void {
+  const dom = activeCanvasElement;
+  if (!dom || document.pointerLockElement === dom) return;
+  if (typeof dom.requestPointerLock !== 'function') return;
+  try {
+    const maybePromise = dom.requestPointerLock() as unknown as Promise<void> | undefined;
+    if (maybePromise && typeof maybePromise.catch === 'function') {
+      maybePromise.catch(() => {
+        // Sandboxed iframes or rapid re-lock cooldowns may reject PointerLock; drag-look remains active
+      });
+    }
+  } catch {
+    // Graceful fallback to drag-look
+  }
+}
+
 export function clearHeldKeys(): void {
   heldKeys.forward = false;
   heldKeys.backward = false;
   heldKeys.left = false;
   heldKeys.right = false;
   heldKeys.sprint = false;
+  pendingLook.yawDelta = 0;
+  pendingLook.pitchDelta = 0;
 }
 
 const MOUSE_SENSITIVITY = 0.0022;
 const DRAG_SENSITIVITY = 0.0036;
-const MAX_PITCH = Math.PI * 0.41;
 
 /**
  * Desktop & fallback drag-look input controller:
  * - WASD / Arrow keys + Shift sprint on `window`
- * - PointerLock mouse-look on canvas click, plus click-drag look fallback if PointerLock is unavailable
- * - Edge-triggered shortcuts: E (pick), Tab (cart), P / Esc (pause/close), M (mute)
- * - AUDIT FIXES:
- *   1. Resets ALL held movement keys on pointerlockchange exit, window blur,
- *      visibilitychange, and whenever `screen` leaves `'playing'`.
- *   2. Ignores keyboard shortcuts while any form input (POS coupon/cash) has focus.
- *   3. Guards against synthetic PointerLock activation spikes (90ms grace + ±60px clamp).
+ * - PointerLock mouse-look with full `pointerlockchange` & `pointerlockerror` handling
+ * - Click-drag look fallback when PointerLock is unavailable
+ * - `KeyE` pick (ignores form inputs & key-repeat), `Tab` cart, `P`/`Esc` pause, `M` mute, `F3` dev debug
  */
 export function Controls() {
   const { gl } = useThree();
   const screen = useGameStore((s) => s.screen);
 
-  // AUDIT FIX: Immediately clear held movement keys whenever gameplay pauses or opens UI
+  // Clear held movement keys whenever gameplay pauses or opens UI
   useEffect(() => {
     if (screen !== 'playing') {
       clearHeldKeys();
@@ -51,17 +79,15 @@ export function Controls() {
 
   useEffect(() => {
     const dom = gl.domElement;
+    activeCanvasElement = dom;
     let dragging = false;
     let lastPointerX = 0;
     let lastPointerY = 0;
     let pointerLockGraceUntil = 0;
 
     const applyLookDelta = (dx: number, dy: number, sensitivity: number) => {
-      livePlayer.yaw -= dx * sensitivity;
-      livePlayer.pitch = Math.max(
-        -MAX_PITCH,
-        Math.min(MAX_PITCH, livePlayer.pitch - dy * sensitivity),
-      );
+      pendingLook.yawDelta -= dx * sensitivity;
+      pendingLook.pitchDelta -= dy * sensitivity;
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -70,7 +96,8 @@ export function Controls() {
       if (
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
       ) {
         if (e.code === 'Escape') {
           target.blur();
@@ -79,6 +106,13 @@ export function Controls() {
       }
 
       const store = useGameStore.getState();
+
+      // TEMPORARY dev-only F3 debug overlay toggle (safe to remove later)
+      if (e.code === 'F3' && !e.repeat) {
+        e.preventDefault();
+        store.toggleDevDebug();
+        return;
+      }
 
       // Allow Enter or Space on the Title screen to enter the store immediately
       if (store.screen === 'title' && (e.code === 'Enter' || e.code === 'Space')) {
@@ -120,7 +154,7 @@ export function Controls() {
           store.resumeGame();
           return;
         }
-        if (store.screen === 'playing' && (e.code === 'KeyP' || !document.pointerLockElement)) {
+        if (store.screen === 'playing' && e.code === 'KeyP') {
           e.preventDefault();
           clearHeldKeys();
           store.pauseGame();
@@ -152,6 +186,7 @@ export function Controls() {
           heldKeys.sprint = true;
           break;
         case 'KeyE':
+          // Strict KeyE handling: ignore key-repeat; 150ms debounce enforced in Interaction.tsx
           if (!e.repeat) {
             livePlayer.pickRequested = true;
           }
@@ -191,10 +226,16 @@ export function Controls() {
         // Ignore the synthetic movement spike browsers emit on the frame PointerLock engages
         pointerLockGraceUntil = performance.now() + 90;
       } else {
-        // AUDIT FIX: Always clear held movement keys & drag state on PointerLock exit (Esc/Alt+Tab)
+        // Always clear held movement keys & drag state on PointerLock exit (Esc / Alt+Tab)
         clearHeldKeys();
         dragging = false;
       }
+    };
+
+    const onPointerLockError = () => {
+      // Handle browser pointer lock denials (e.g. rapid re-click right after Esc or iframe restriction)
+      useGameStore.getState().setPointerLocked(false);
+      dragging = false;
     };
 
     const onMouseMove = (e: MouseEvent) => {
@@ -222,20 +263,7 @@ export function Controls() {
       dragging = true;
       lastPointerX = e.clientX;
       lastPointerY = e.clientY;
-
-      // Request PointerLock on desktop click for authentic FPS mouse look
-      if (document.pointerLockElement !== dom && typeof dom.requestPointerLock === 'function') {
-        try {
-          const maybePromise = dom.requestPointerLock() as unknown as Promise<void> | undefined;
-          if (maybePromise && typeof maybePromise.catch === 'function') {
-            maybePromise.catch(() => {
-              // Sandboxed iframes or automated tests may decline PointerLock; drag-look stays active
-            });
-          }
-        } catch {
-          // Graceful fallback to drag-look
-        }
-      }
+      requestCanvasPointerLock();
     };
 
     const onMouseUp = () => {
@@ -255,9 +283,13 @@ export function Controls() {
     window.addEventListener('blur', onBlurOrHidden);
     document.addEventListener('visibilitychange', onBlurOrHidden);
     document.addEventListener('pointerlockchange', onPointerLockChange);
+    document.addEventListener('pointerlockerror', onPointerLockError);
     dom.addEventListener('mousedown', onMouseDown);
 
     return () => {
+      if (activeCanvasElement === dom) {
+        activeCanvasElement = null;
+      }
       clearHeldKeys();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
@@ -266,6 +298,7 @@ export function Controls() {
       window.removeEventListener('blur', onBlurOrHidden);
       document.removeEventListener('visibilitychange', onBlurOrHidden);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
+      document.removeEventListener('pointerlockerror', onPointerLockError);
       dom.removeEventListener('mousedown', onMouseDown);
     };
   }, [gl]);

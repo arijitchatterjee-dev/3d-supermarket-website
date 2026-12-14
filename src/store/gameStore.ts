@@ -33,6 +33,8 @@ interface GameState {
   checkoutSuppressedUntilExit: boolean;
   toast: ToastMessage | null;
   webglLost: boolean;
+  // TEMPORARY dev-only F3 debug overlay flag (safe to remove later)
+  devDebugOpen: boolean;
 
   // Phase 3: POS Checkout & Receipt state
   checkoutPhase: CheckoutPhase;
@@ -62,6 +64,7 @@ interface GameState {
   setInCheckoutZone: (inside: boolean) => void;
   showToast: (text: string, tone?: 'info' | 'warning') => void;
   setWebglLost: (lost: boolean) => void;
+  toggleDevDebug: () => void;
 
   // POS Checkout actions
   startCheckout: () => boolean;
@@ -98,6 +101,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   checkoutSuppressedUntilExit: false,
   toast: null,
   webglLost: false,
+  devDebugOpen: false,
 
   checkoutPhase: 'scanning',
   scannedLineCount: 0,
@@ -168,7 +172,11 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   setHoveredProduct: (info) => {
     const prev = get().hoveredProduct;
-    if (prev?.slotId === info?.slotId && prev?.product.id === info?.product.id) {
+    if (
+      prev?.slotId === info?.slotId &&
+      prev?.product.id === info?.product.id &&
+      prev?.status === info?.status
+    ) {
       return;
     }
     set({ hoveredProduct: info });
@@ -210,6 +218,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   setWebglLost: (lost) => set({ webglLost: lost }),
+  toggleDevDebug: () => set((state) => ({ devDebugOpen: !state.devDebugOpen })),
 
   startCheckout: () => {
     const items = useCartStore.getState().items;

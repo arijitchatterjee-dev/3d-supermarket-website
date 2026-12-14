@@ -6,6 +6,7 @@ import { useCartStore } from '../store/cartStore';
 import { useGameStore } from '../store/gameStore';
 import { livePlayer } from '../store/playerStore';
 import type { Product, ProductShape, ShelfSlot } from '../types';
+import { INTERACT_LAYER } from '../game/compoundCollision';
 import { SHELF_SLOTS } from './shelfLayout';
 
 /**
@@ -236,7 +237,7 @@ function HoverHighlightOutline({ unitBoxGeo }: { readonly unitBoxGeo: THREE.BoxG
     groupRef.current.scale.setScalar(pulse);
   });
 
-  if (!hovered) return null;
+  if (!hovered || hovered.status !== 'pickable') return null;
   const [w, h, d] = hovered.product.dimensions;
 
   return (
@@ -396,15 +397,17 @@ export const ProductCatalog3D = memo(function ProductCatalog3D({
       const product = getProductById(slot.productId);
       if (!product) continue;
       const mesh = new THREE.Mesh(unitBox, invisibleMat);
+      // Explicitly place product hit-zones on INTERACT_LAYER (0) tested by Interaction.tsx
+      mesh.layers.set(INTERACT_LAYER);
       mesh.position.set(slot.position[0], slot.position[1], slot.position[2]);
       mesh.rotation.y = slot.rotationY;
-      // Slightly generous hitbox padding (+0.08m) so aiming feels effortless
+      // Generous invisible padded hit-zone (+0.14m W, +0.12m H, +0.18m D) so aiming never needs pixel precision
       mesh.scale.set(
-        product.dimensions[0] + 0.08,
-        product.dimensions[1] + 0.08,
-        product.dimensions[2] + 0.1,
+        product.dimensions[0] + 0.14,
+        product.dimensions[1] + 0.12,
+        product.dimensions[2] + 0.18,
       );
-      // AUDIT FIX: Publish shelf face outward normal (-1 west, +1 east, 0 open produce island)
+      // Publish shelf face outward normal (-1 west, +1 east, 0 open produce island)
       // so Interaction.tsx blocks picking products from behind a double-sided gondola backplane.
       const faceNormalX =
         product.category === 'fruits-veg' ? 0 : slot.rotationY < 0 ? -1 : 1;
