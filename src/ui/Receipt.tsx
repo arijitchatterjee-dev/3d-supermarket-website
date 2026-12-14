@@ -26,11 +26,15 @@ export function Receipt() {
     window.print();
   };
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     if (!receiptData) return;
     soundEngine.playClick();
-    downloadReceiptPdf(receiptData);
-    showToast(`Saved ${receiptData.billNumber}.pdf`, 'info');
+    try {
+      await downloadReceiptPdf(receiptData);
+      showToast(`Saved ${receiptData.billNumber}.pdf`, 'info');
+    } catch {
+      showToast('Could not generate PDF invoice', 'warning');
+    }
   };
 
   const handleShopAgain = () => {

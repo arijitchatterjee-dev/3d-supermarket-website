@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import { BRAND } from '../config/brand';
 import type { ReceiptData } from '../types';
 import { formatInvoiceDate } from './billing';
@@ -10,9 +9,10 @@ function formatPdfAmount(amount: number): string {
 
 /**
  * Generates and downloads a formatted thermal-style Indian retail GST Tax Invoice PDF
- * using jsPDF with zero external font or network dependencies.
+ * using jsPDF (lazy-loaded on demand) with zero external font or network dependencies.
  */
-export function downloadReceiptPdf(receipt: ReceiptData): void {
+export async function downloadReceiptPdf(receipt: ReceiptData): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const { bill } = receipt;
   const estimatedHeight = 148 + bill.items.length * 8 + bill.gstBreakup.length * 6;
   const doc = new jsPDF({
