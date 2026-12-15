@@ -13,17 +13,43 @@ export type ProductShape =
   | 'pouch'
   | 'box'
   | 'bottle'
-  | 'jar';
+  | 'jar'
+  | 'bag'
+  | 'bread';
+
+export type ProductTag = 'New' | 'Bestseller' | 'Offer';
+
+export type GstSlab = 0 | 5 | 12 | 18;
 
 export interface Product {
   readonly id: string;
   readonly sku: string;
   readonly name: string;
   readonly brand: string;
+  /** Pack size string used to derive unit price (e.g., "500 g", "1 L", "250 ml"). */
+  readonly size: string;
+  /** Alias of `size` preserved for existing cart, POS, and receipt components. */
   readonly weight: string;
   readonly category: AisleCategory;
-  readonly price: number; // MRP in INR
-  readonly gstRate: number; // GST percentage (0, 5, 12, 18)
+  /** Maximum Retail Price (INR) prior to store discount. */
+  readonly mrp: number;
+  /** Actual selling price (INR) used by billing & checkout. */
+  readonly price: number;
+  /** Indian GST percentage slab (0, 5, 12, 18). */
+  readonly gstSlab: GstSlab;
+  /** Alias of `gstSlab` preserved for existing billing logic. */
+  readonly gstRate: GstSlab;
+  /** Food dietary indicator: true = Veg, false = Non-Veg, null = Non-food. */
+  readonly isVeg: boolean | null;
+  readonly bestBefore: string;
+  /** Customer rating from 1.0 to 5.0 (one decimal place). */
+  readonly rating: number;
+  readonly tags: readonly ProductTag[];
+  /** Available store shelf stock (0 renders out-of-stock state). */
+  readonly stock: number;
+  readonly shortDescription: string;
+  /** Up to 3 concise nutritional or care highlights (optional). */
+  readonly nutritionHighlights?: readonly string[];
   readonly shape: ProductShape;
   readonly primaryColor: string;
   readonly accentColor: string;
@@ -67,6 +93,20 @@ export interface ShelfSlot {
   readonly position: readonly [number, number, number];
   readonly rotationY: number;
   readonly scale: number;
+  /** Seeded micro-jitter rotation around Y axis (radians) for organic realism. */
+  readonly jitterRotY: number;
+  /** Seeded micro-jitter offset along shelf axis Z (meters). */
+  readonly jitterOffsetZ: number;
+  /** Seeded color variation index/t in [0, 1] used for produce hue variation. */
+  readonly colorVariant: number;
+  /** World position of the shelf-edge price tag directly beneath this slot. */
+  readonly tagPosition: readonly [number, number, number];
+  /** Y rotation facing into the walkable aisle for the shelf-edge price tag. */
+  readonly tagRotationY: number;
+  /** Optional upward tilt (radians) for waist-high produce table price tags. */
+  readonly tagTiltX: number;
+  /** True when a seeded "SALE" wobbler flag hangs off this slot's shelf rail. */
+  readonly hasSaleWobbler: boolean;
 }
 
 export interface CartItem {

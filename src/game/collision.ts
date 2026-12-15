@@ -53,10 +53,13 @@ export const STATIC_COLLIDERS: readonly AABB[] = [
   // Bakery corner showcase counter (rear-left)
   { id: 'bakery-counter', minX: -14.4, maxX: -5.2, minZ: -19.4, maxZ: -15.3 },
 
-  // 3 POS checkout counters (front-right)
+  // 3 POS checkout counters + staff cashier/stool colliders (front-right)
   { id: 'pos-lane-1', minX: 3.55, maxX: 4.95, minZ: 11.2, maxZ: 15.2 },
+  { id: 'pos-cashier-1', minX: 4.92, maxX: 5.56, minZ: 12.88, maxZ: 13.88 },
   { id: 'pos-lane-2', minX: 7.35, maxX: 8.75, minZ: 11.2, maxZ: 15.2 },
+  { id: 'pos-cashier-2', minX: 8.72, maxX: 9.36, minZ: 12.88, maxZ: 13.88 },
   { id: 'pos-lane-3', minX: 11.15, maxX: 12.55, minZ: 11.2, maxZ: 15.2 },
+  { id: 'pos-cashier-3', minX: 12.52, maxX: 13.16, minZ: 12.88, maxZ: 13.88 },
 
   // Nested spare shopping carts bay (front-left)
   { id: 'spare-carts', minX: -14.2, maxX: -11.4, minZ: 15.6, maxZ: 18.8 },

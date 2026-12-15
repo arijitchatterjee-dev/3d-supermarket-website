@@ -12,8 +12,8 @@ import {
 import { formatCurrency } from '../utils/formatCurrency';
 import { soundEngine } from '../utils/sound';
 import { CheckCircleIcon } from './Icons';
+import { computeScanIntervalMs } from '../characters/kinematics';
 
-const SCAN_INTERVAL_MS = 520;
 const PAYMENT_PROCESSING_MS = 2000;
 const PAYMENT_MODES: readonly PaymentMode[] = ['UPI', 'Card', 'Cash'];
 
@@ -123,14 +123,14 @@ export function POSScreen() {
     }
   }, [screen, checkoutPhase, scannedLineCount]);
 
-  // Cashier scans items one-by-one with a beep + counter until every line is scanned
+  // Cashier scans items one-by-one with a beep + counter; long carts speed up smoothly (<= 12s total)
   useEffect(() => {
     if (screen !== 'checkout' || checkoutPhase !== 'scanning') return;
     if (items.length === 0) return;
 
     const timer = window.setTimeout(() => {
       advanceScanLine(items.length);
-    }, SCAN_INTERVAL_MS);
+    }, computeScanIntervalMs(items.length));
 
     return () => window.clearTimeout(timer);
   }, [screen, checkoutPhase, scannedLineCount, items.length, advanceScanLine]);

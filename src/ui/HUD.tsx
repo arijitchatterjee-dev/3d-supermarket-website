@@ -7,8 +7,53 @@ import { useGameStore } from '../store/gameStore';
 import { QUICK_TOUR_STOPS, livePlayer, usePlayerStore } from '../store/playerStore';
 import { calculateBill } from '../utils/billing';
 import { formatCurrency } from '../utils/formatCurrency';
+import { getProductPricing } from '../utils/pricing';
 import { ArrowRightIcon, CartIcon, CompassIcon, PauseIcon, VolumeIcon } from './Icons';
 import { Minimap } from './Minimap';
+
+/**
+ * Compact FSSAI Veg / Non-Veg dietary square-dot indicator rendered inside the aim tooltip.
+ */
+function VegDotBadge({ isVeg }: { readonly isVeg: boolean | null }) {
+  if (isVeg === null) return null;
+  const color = isVeg ? '#22C55E' : '#EF4444';
+  return (
+    <span
+      className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-[2px] shrink-0 bg-white/95"
+      style={{ border: `1.5px solid ${color}` }}
+      title={isVeg ? 'Vegetarian' : 'Non-Vegetarian'}
+      aria-label={isVeg ? 'Vegetarian' : 'Non-Vegetarian'}
+    >
+      <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
+    </span>
+  );
+}
+
+/**
+ * Compact 5-star rating strip with one-decimal numeric rating (e.g. 4.8).
+ */
+function RatingStars({ rating }: { readonly rating: number }) {
+  const filledCount = Math.round(rating);
+  return (
+    <span
+      className="inline-flex items-center gap-0.5 text-[11px]"
+      aria-label={`Rated ${rating.toFixed(1)} out of 5`}
+    >
+      {[1, 2, 3, 4, 5].map((star) => (
+        <svg
+          key={star}
+          viewBox="0 0 16 16"
+          className="w-3 h-3"
+          fill={star <= filledCount ? '#FBBF24' : 'rgba(255, 255, 255, 0.2)'}
+          aria-hidden="true"
+        >
+          <path d="M8 1.3l2.06 4.18 4.61.67-3.34 3.25.79 4.6L8 11.83 3.88 14l.79-4.6-3.34-3.25 4.61-.67L8 1.3z" />
+        </svg>
+      ))}
+      <span className="ml-1 font-mono-num font-semibold text-[#E2E8F0]">{rating.toFixed(1)}</span>
+    </span>
+  );
+}
 
 // ============================================================================
 // TEMPORARY DEV-ONLY DEBUG OVERLAY (toggle with F3 — safe to delete later)
@@ -101,7 +146,8 @@ function DevDebugOverlay() {
  * - Top-left: brand wordmark + live store zone indicator + Quick Tour
  * - Top-right: animated Cart badge (count + subtotal), Mute / Pause buttons, and Minimap
  * - Center: two-tone high-contrast HTML crosshair (3px white dot + 1px dark outline)
- *   with idle, pickable (brand teal ring + tooltip), out-of-range ("Move closer"), and out-of-stock (red) states
+ *   with idle, pickable (brand teal ring + rich product tooltip), out-of-range ("Move closer"),
+ *   and out-of-stock (red) states
  * - Centered "Click to play" prompt whenever desktop pointer lock is inactive
  * - Bottom: transient pickup toast & checkout zone guidance
  * - Pause overlay modal when paused
@@ -146,10 +192,12 @@ export function HUD() {
   const bill = calculateBill(items);
   const nextTourStop = QUICK_TOUR_STOPS[tourIndex % QUICK_TOUR_STOPS.length];
 
-  const hoverStatus = hoveredProduct?.status ?? 'idle';
+  const productDepleted = hoveredProduct !== null && hoveredProduct.product.stock <= 0;
+  const hoverStatus = productDepleted ? 'out-of-stock' : (hoveredProduct?.status ?? 'idle');
   const isPickable = hoverStatus === 'pickable';
   const isOutOfRange = hoverStatus === 'out-of-range';
   const isOutOfStock = hoverStatus === 'out-of-stock';
+  const hoveredPricing = hoveredProduct ? getProductPricing(hoveredProduct.product) : null;
 
   const handleQuickTour = () => {
     const stop = advanceQuickTour();
@@ -293,7 +341,7 @@ export function HUD() {
           </div>
         </div>
 
-        {/* Always-Centered High-Contrast HTML Crosshair & Product Tooltip */}
+        {/* Always-Centered High-Contrast HTML Crosshair & Rich Product Tooltip */}
         {screen === 'playing' && (
           <div
             className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 pointer-events-none flex flex-col items-center"
@@ -338,53 +386,101 @@ export function HUD() {
               />
             </div>
 
-            {/* Product Tooltip: Pickable / Out-of-Range ("Move closer") / Out-of-Stock */}
+            {/* Rich Aim Tooltip: Pickable / Out-of-Stock (red) / Out-of-Range ("Move closer") */}
             <AnimatePresence>
-              {hoveredProduct && isPickable && (
+              {hoveredProduct && hoveredPricing && (isPickable || isOutOfStock) && (
                 <motion.div
-                  key={`pick-${hoveredProduct.slotId}`}
+                  key={`${isOutOfStock ? 'oos' : 'pick'}-${hoveredProduct.slotId}`}
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 4 }}
                   transition={{ duration: 0.12 }}
-                  className="mt-4 px-4 py-2.5 rounded-md border text-left min-w-[216px] max-w-[275px]"
+                  className="mt-4 px-4 py-3 rounded-md border text-left w-[286px]"
                   style={{
-                    backgroundColor: 'rgba(16, 22, 26, 0.94)',
-                    borderColor: 'rgba(94, 234, 212, 0.38)',
+                    backgroundColor: isOutOfStock
+                      ? 'rgba(38, 14, 16, 0.95)'
+                      : 'rgba(16, 22, 26, 0.95)',
+                    borderColor: isOutOfStock
+                      ? 'rgba(239, 68, 68, 0.55)'
+                      : 'rgba(94, 234, 212, 0.4)',
                   }}
-                  data-testid="product-tooltip"
+                  data-testid={isOutOfStock ? 'out-of-stock-tooltip' : 'product-tooltip'}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="font-display text-sm font-bold text-[#F7F4ED] leading-snug">
-                        {hoveredProduct.product.name}
+                  {/* Header: Veg Dot + Name + Tag */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <div className="mt-0.5">
+                        <VegDotBadge isVeg={hoveredProduct.product.isVeg} />
                       </div>
-                      <div className="mt-0.5 text-xs text-[#A3B1B8]">
-                        {hoveredProduct.product.brand} · {hoveredProduct.product.weight}
+                      <div className="min-w-0">
+                        <div className="font-display text-sm font-bold text-[#F7F4ED] leading-snug">
+                          {hoveredProduct.product.name}
+                        </div>
+                        <div className="mt-0.5 text-xs text-[#A3B1B8]">
+                          {hoveredProduct.product.brand} · {hoveredProduct.product.size}
+                        </div>
                       </div>
                     </div>
-                    <div className="font-mono-num text-sm font-bold text-[#5EEAD4] shrink-0">
-                      {formatCurrency(hoveredProduct.product.price, true)}
-                    </div>
+                    {hoveredProduct.product.tags[0] && !isOutOfStock && (
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide shrink-0 bg-amber-400/18 text-amber-300 border border-amber-400/30">
+                        {hoveredProduct.product.tags[0]}
+                      </span>
+                    )}
                   </div>
-                  <div className="mt-2 pt-2 border-t border-white/10 flex items-center justify-between text-xs">
-                    <span className="text-[#CBD5DB]">
-                      {isTouchDevice ? 'Tap Pick to add' : 'Press E to pick up'}
+
+                  {/* Rating Stars Row */}
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <RatingStars rating={hoveredProduct.product.rating} />
+                    <span className="font-mono-num text-[11px] text-[#98A8B2]">
+                      {hoveredPricing.unitPriceLabel}
                     </span>
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        e.currentTarget.blur();
-                        livePlayer.pickRequested = true;
-                      }}
-                      className="pointer-events-auto px-2 py-0.5 rounded text-[11px] font-semibold text-white cursor-pointer"
-                      style={{ backgroundColor: BRAND.primaryColor }}
-                    >
-                      Pick [E]
-                    </button>
                   </div>
+
+                  {/* Pricing Row: Selling Price + MRP struck through + Discount Badge */}
+                  <div className="mt-2 flex items-baseline gap-2 flex-wrap">
+                    <span className="font-mono-num text-lg font-bold text-[#5EEAD4] leading-none">
+                      {formatCurrency(hoveredPricing.price, true)}
+                    </span>
+                    {hoveredPricing.discountPercent > 0 && (
+                      <>
+                        <span className="font-mono-num text-xs text-[#8D9CA6] line-through">
+                          {formatCurrency(hoveredPricing.mrp, true)}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                          {hoveredPricing.discountPercent}% OFF
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Action / Stock Footer */}
+                  {isOutOfStock ? (
+                    <div className="mt-2.5 pt-2 border-t border-red-400/25 flex items-center justify-between text-xs">
+                      <span className="font-bold text-red-300">Out of stock</span>
+                      <span className="text-[11px] text-red-200/80">
+                        {productDepleted ? 'Currently unavailable' : 'Max 10 in cart'}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-between text-xs">
+                      <span className="text-[#CBD5DB]">
+                        {isTouchDevice ? 'Tap Pick to add' : 'Press E to pick up'}
+                      </span>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          e.currentTarget.blur();
+                          livePlayer.pickRequested = true;
+                        }}
+                        className="pointer-events-auto px-2 py-0.5 rounded text-[11px] font-semibold text-white cursor-pointer"
+                        style={{ backgroundColor: BRAND.primaryColor }}
+                      >
+                        Pick [E]
+                      </button>
+                    </div>
+                  )}
                 </motion.div>
               )}
 
@@ -402,24 +498,6 @@ export function HUD() {
                   <div className="text-xs font-semibold text-[#D5DEE4]">Move closer</div>
                   <div className="text-[11px] text-[#97A6AF]">
                     {hoveredProduct.product.name} · {hoveredProduct.distance.toFixed(1)}m
-                  </div>
-                </motion.div>
-              )}
-
-              {hoveredProduct && isOutOfStock && (
-                <motion.div
-                  key={`oos-${hoveredProduct.slotId}`}
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.1 }}
-                  className="mt-3.5 px-3 py-1.5 rounded-md border border-red-500/45 text-center"
-                  style={{ backgroundColor: 'rgba(38, 14, 16, 0.92)' }}
-                  data-testid="out-of-stock-tooltip"
-                >
-                  <div className="text-xs font-semibold text-red-300">Out of stock</div>
-                  <div className="text-[11px] text-red-200/80">
-                    {hoveredProduct.product.name} · Max 10 in cart
                   </div>
                 </motion.div>
               )}

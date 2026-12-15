@@ -1,5 +1,6 @@
 import { AISLES, PRODUCTS } from '../data/products';
 import type { AisleCategory, Product, ShelfSlot } from '../types';
+import { getDiscountPercent } from '../utils/pricing';
 
 export interface BaySegment {
   readonly id: string;
@@ -20,9 +21,32 @@ export const GONDOLA_TIER_Y: readonly [number, number, number] = [0.46, 1.04, 1.
 export const PRODUCE_TIER_Y: readonly [number, number, number] = [0.76, 0.92, 0.92];
 
 /**
+ * Deterministic 32-bit FNV-1a string hash + float mapper in [0, 1).
+ * Guarantees identical micro-jitter, fruit color variation, empty shelf gaps,
+ * and SALE wobbler placements across reloads.
+ */
+function seededUnitFloat(key: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 100000) / 100000;
+}
+
+// Keep Quick Tour's Aisle 3 target slots guaranteed stocked so the demo flow always hits an item
+const GUARANTEED_STOCKED_SLOTS = new Set<string>([
+  'snacks-south-w-t2-3',
+  'snacks-south-w-t2-4',
+  'snacks-south-w-t2-5',
+]);
+
+/**
  * Deterministically populates all 5 aisles (both north & south bays, west & east
- * faces) with all 24 Indian grocery products in multi-facing supermarket rows.
- * Total stocked slots: ~260 instances rendered via InstancedMesh.
+ * faces) with all stocked Indian grocery products in multi-facing supermarket rows.
+ * - Applies slight seeded Y-rotation and Z-offset per instance for lived-in realism.
+ * - Leaves ~10% of non-critical shelf slots partly empty so shelves look authentically shopped.
+ * - Computes shelf-edge price tag coordinates and seeded "SALE" wobbler flags on discounted items.
  */
 export function buildShelfSlots(): readonly ShelfSlot[] {
   const slots: ShelfSlot[] = [];
@@ -31,7 +55,6 @@ export function buildShelfSlots(): readonly ShelfSlot[] {
     const aisleProducts = PRODUCTS.filter((p) => p.category === aisle.id);
     if (aisleProducts.length === 0) continue;
 
-    // Group products by shelf tier so each tier shows coherent product lines
     for (const bay of AISLE_BAYS) {
       const bayIndex = bay.id === 'north' ? 0 : 1;
       const faces: readonly (-1 | 1)[] = [-1, 1]; // west (-1) and east (+1) sides of fixture
@@ -46,22 +69,43 @@ export function buildShelfSlots(): readonly ShelfSlot[] {
         const span = usableEnd - usableStart;
 
         if (aisle.style === 'produce') {
-          // Produce islands: lush crates lined tightly along both sides
           const cols = 8;
           for (let c = 0; c < cols; c++) {
+            const slotId = `${aisle.id}-${bay.id}-${face > 0 ? 'e' : 'w'}-${c}`;
+            const emptyRoll = seededUnitFloat(`${slotId}:empty`);
+            // Leave ~8% of produce slots lightly shopped-out for realism
+            if (emptyRoll < 0.08 && c !== 0 && c !== cols - 1) {
+              continue;
+            }
+
             const t = cols > 1 ? c / (cols - 1) : 0.5;
-            const z = usableStart + t * span;
+            const baseZ = usableStart + t * span;
             const prodIdx = (c + bayIndex * 2 + (face === 1 ? 1 : 0)) % aisleProducts.length;
             const product = aisleProducts[prodIdx];
             const tierY = PRODUCE_TIER_Y[product.shelfTier];
             const y = tierY + product.dimensions[1] * 0.5;
 
+            const jitterRotY = (seededUnitFloat(`${slotId}:rot`) - 0.5) * 0.22;
+            const jitterOffsetZ = (seededUnitFloat(`${slotId}:offz`) - 0.5) * 0.04;
+            const colorVariant = seededUnitFloat(`${slotId}:col`);
+            const discount = getDiscountPercent(product.mrp, product.price);
+            const hasSaleWobbler =
+              discount >= 12 && seededUnitFloat(`${slotId}:sale`) < 0.14;
+
             slots.push({
-              slotId: `${aisle.id}-${bay.id}-${face > 0 ? 'e' : 'w'}-${c}`,
+              slotId,
               productId: product.id,
-              position: [aisle.centerX + faceOffsetX, y, z],
+              position: [aisle.centerX + faceOffsetX, y, baseZ + jitterOffsetZ],
               rotationY: rotY,
               scale: 1,
+              jitterRotY,
+              jitterOffsetZ,
+              colorVariant,
+              // Produce wooden rim sits at +/-0.67m; place tag at +/-0.682m angled slightly up
+              tagPosition: [aisle.centerX + face * 0.682, 0.67, baseZ],
+              tagRotationY: rotY,
+              tagTiltX: -0.22,
+              hasSaleWobbler,
             });
           }
         } else {
@@ -74,20 +118,48 @@ export function buildShelfSlots(): readonly ShelfSlot[] {
 
             const cols = 8;
             for (let c = 0; c < cols; c++) {
+              const slotId = `${aisle.id}-${bay.id}-${face > 0 ? 'e' : 'w'}-t${tier}-${c}`;
+              const emptyRoll = seededUnitFloat(`${slotId}:empty`);
+              // Leave ~11% of non-critical slots partly empty to look realistically shopped
+              if (
+                !GUARANTEED_STOCKED_SLOTS.has(slotId) &&
+                emptyRoll < 0.11 &&
+                c % 3 === 2
+              ) {
+                continue;
+              }
+
               const t = cols > 1 ? c / (cols - 1) : 0.5;
-              const z = usableStart + t * span;
+              const baseZ = usableStart + t * span;
               // Group 3 adjacent facings of the same product just like real retail planograms
               const blockIdx = Math.floor(c / 3) + bayIndex + (face === 1 ? 1 : 0);
               const product = sourcePool[blockIdx % sourcePool.length];
               const deckY = GONDOLA_TIER_Y[tier];
               const y = deckY + product.dimensions[1] * 0.5 + 0.015;
 
+              const jitterRotY = (seededUnitFloat(`${slotId}:rot`) - 0.5) * 0.14;
+              const jitterOffsetZ = (seededUnitFloat(`${slotId}:offz`) - 0.5) * 0.035;
+              const colorVariant = seededUnitFloat(`${slotId}:col`);
+              const discount = getDiscountPercent(product.mrp, product.price);
+              const isQuickTourHero = slotId === 'snacks-south-w-t2-4';
+              const hasSaleWobbler =
+                isQuickTourHero ||
+                (discount >= 10 && c % 3 === 1 && seededUnitFloat(`${slotId}:sale`) < 0.24);
+
               slots.push({
-                slotId: `${aisle.id}-${bay.id}-${face > 0 ? 'e' : 'w'}-t${tier}-${c}`,
+                slotId,
                 productId: product.id,
-                position: [aisle.centerX + faceOffsetX, y, z],
+                position: [aisle.centerX + faceOffsetX, y, baseZ + jitterOffsetZ],
                 rotationY: rotY,
                 scale: 1,
+                jitterRotY,
+                jitterOffsetZ,
+                colorVariant,
+                // Place shelf-edge tag 6mm proud of the shelf rail & legacy tags (+/-0.632) -> zero Z-fighting
+                tagPosition: [aisle.centerX + face * 0.638, deckY - 0.004, baseZ],
+                tagRotationY: rotY,
+                tagTiltX: 0,
+                hasSaleWobbler,
               });
             }
           }
